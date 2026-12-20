@@ -167,6 +167,13 @@ function drawAnimal(u, isMe) {
   ctx.drawImage(gl.domElement, u.x - 32, u.y - 35, 64, 64);
 }
     const peers = {}, conns = {}, keys = {};
+    const talkT = {};
+    const level = an => { if (!an) return 0; const b = new Uint8Array(an.fftSize); an.getByteTimeDomainData(b); let s = 0; for (const v of b) { const x = (v - 128) / 128; s += x * x; } return Math.sqrt(s / b.length); };
+    const isTalking = (u, isMe) => {
+      const lv = level(isMe ? me.an : conns[u.id]?.an), now = Date.now();
+      if (lv > 0.03) talkT[u.id] = now + 250;
+      return now < (talkT[u.id] || 0) && (isMe || calcGain(u.id) > 0);
+    };
     let localStream, audioCtx, micEnabled = false, muted = false, locked = false, spotlight = true, targetPos = null, spawned = false;
     let lastSent = 0, lastSentX = me.x, lastSentY = me.y, pendingStop = false;
 
@@ -265,8 +272,9 @@ function drawAnimal(u, isMe) {
         if (!s || !audioCtx) return;
         const a = Object.assign(new Audio(), { srcObject: s, autoplay: true, muted: true });
         const g = audioCtx.createGain(); g.gain.value = calcGain(peerId);
-        audioCtx.createMediaStreamSource(s).connect(g).connect(audioCtx.destination);
-        conns[peerId] = { pc, gain: g, audio: a, state: pc.connectionState };
+        const src = audioCtx.createMediaStreamSource(s), an = audioCtx.createAnalyser(); an.fftSize = 512;
+        src.connect(an); src.connect(g).connect(audioCtx.destination);
+        conns[peerId] = { pc, gain: g, an, audio: a, state: pc.connectionState };
       };
       if (offer) { await pc.setLocalDescription(await pc.createOffer()); sendSignal({ to: peerId, kind: 'offer', sdp: pc.localDescription }); }
       return pc;
@@ -300,6 +308,7 @@ function drawAnimal(u, isMe) {
       try {
         audioCtx = new (AudioContext || webkitAudioContext)(); await audioCtx.resume();
         localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        { const la = audioCtx.createAnalyser(); la.fftSize = 512; audioCtx.createMediaStreamSource(localStream).connect(la); me.an = la; }
         micEnabled = true; micBtn.textContent = 'Mic On'; micBtn.disabled = true; muteBtn.disabled = false;
         for (const id of Object.keys(peers)) await ensurePC(id, myId < id);
       } catch (e) { statusEl.textContent = 'Mic error: ' + e.message; }
@@ -328,6 +337,7 @@ function drawAnimal(u, isMe) {
 
     function drawUser(u, isMe, inZone) {
       if (isMe && !inZone) { ctx.beginPath(); ctx.arc(u.x, u.y, HEARING_RADIUS, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.setLineDash([6, 6]); ctx.stroke(); ctx.setLineDash([]); }
+      if (isTalking(u, isMe)) { ctx.beginPath(); ctx.arc(u.x, u.y - 3, 30, 0, Math.PI * 2); ctx.lineWidth = 4; ctx.strokeStyle = '#facc15'; ctx.shadowColor = '#facc15'; ctx.shadowBlur = 14; ctx.stroke(); ctx.shadowBlur = 0; }
       drawAnimal(u, isMe);
       ctx.fillStyle = '#fff'; ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center'; ctx.fillText(isMe ? `${u.name} (You)` : u.name, u.x, u.y - 40);
       if (u.msg && Date.now() < u.msgUntil) { ctx.fillStyle = 'rgba(15,23,42,.92)'; ctx.fillRect(u.x - 68, u.y - 68, 136, 19); ctx.fillStyle = '#fde68a'; ctx.fillText(u.msg.slice(0, 22), u.x, u.y - 55); }
