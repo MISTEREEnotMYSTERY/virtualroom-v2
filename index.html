@@ -266,7 +266,7 @@ function drawAnimal(u, isMe) {
       if (!micEnabled || peerId === myId || conns[peerId]) return conns[peerId]?.pc;
       const pc = new RTCPeerConnection(RTC_CONFIG); conns[peerId] = { pc, gain: null, state: 'new' };
       localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
-      pc.onconnectionstatechange = () => { if (conns[peerId]) conns[peerId].state = pc.connectionState; };
+      pc.onconnectionstatechange = () => { if (conns[peerId]) conns[peerId].state = pc.connectionState; statusEl.textContent = statusEl.textContent.replace(/RTC:.*$/, 'RTC: ' + (Object.values(conns).map(c => c.state).join(',') || 'none')); };
       pc.onicecandidate = e => e.candidate && sendSignal({ to: peerId, kind: 'candidate', candidate: e.candidate });
       pc.ontrack = ({ streams: [s] }) => {
         if (!s || !audioCtx) return;
@@ -284,6 +284,7 @@ function drawAnimal(u, isMe) {
     ch.on('broadcast', { event: 'chat' }, ({ payload: p }) => { const peer = peers[p?.from]; if (!peer || !canHear(me, peer)) return; peer.msg = p.text; peer.msgUntil = Date.now() + 5000; });
     ch.on('broadcast', { event: 'signal' }, async ({ payload: p }) => {
       if (!p || p.to !== myId || !micEnabled) return; const pc = conns[p.from]?.pc;
+      if (p.kind === 'ready') { if (myId < p.from) { const old = conns[p.from]; if (old && old.state !== 'connected') { old.gain?.disconnect(); old.pc.close(); delete conns[p.from]; } await ensurePC(p.from, true); } return; }
       if (p.kind === 'offer') { const rpc = await ensurePC(p.from, false); await rpc.setRemoteDescription(p.sdp); await rpc.setLocalDescription(await rpc.createAnswer()); sendSignal({ to: p.from, kind: 'answer', sdp: rpc.localDescription }); }
       else if (p.kind === 'answer' && pc) await pc.setRemoteDescription(p.sdp);
       else if (p.kind === 'candidate' && p.candidate && pc) try { await pc.addIceCandidate(p.candidate); } catch {}
@@ -310,7 +311,7 @@ function drawAnimal(u, isMe) {
         localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
         { const la = audioCtx.createAnalyser(); la.fftSize = 512; audioCtx.createMediaStreamSource(localStream).connect(la); me.an = la; }
         micEnabled = true; micBtn.textContent = 'Mic On'; micBtn.disabled = true; muteBtn.disabled = false;
-        for (const id of Object.keys(peers)) await ensurePC(id, myId < id);
+        for (const id of Object.keys(peers)) { if (myId < id) await ensurePC(id, true); else sendSignal({ to: id, kind: 'ready' }); }
       } catch (e) { statusEl.textContent = 'Mic error: ' + e.message; }
     };
     addEventListener('pagehide', () => { Object.keys(conns).forEach(dropPeer); localStream?.getTracks().forEach(t => t.stop()); sb.removeChannel(ch); });
